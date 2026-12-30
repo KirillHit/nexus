@@ -156,7 +156,7 @@ impl RbdPipeline {
         // This is the maximum over the colors needed for contacts, joints, and multibodies.
         {
             // At least 3: the bias-mode constants 0..=2 (see `decode_bias_mode`).
-            let mut needed = (state.max_colors + 2).max(3);
+            let mut needed = super::rbd_state::SOLVED_COLORS + 1;
             needed = needed.max(state.joints.num_colors() + 1);
             #[cfg(feature = "dim3")]
             {
@@ -455,7 +455,7 @@ impl RbdPipeline {
             }
 
             if state.rb_contacts_inert {
-                stats.num_colors = state.max_colors + 1;
+                stats.num_colors = super::rbd_state::SOLVED_COLORS;
                 drop(pass);
             } else {
                 drop(pass);
@@ -542,9 +542,8 @@ impl RbdPipeline {
                     &mut state.bucket_prefix_workspace,
                 )?;
 
-                // `+1` because solver iterates 1..=max_colors (color 0 is unassigned).
-                let num_colors = state.max_colors + 1;
-                stats.num_colors = num_colors;
+                // Coloring rounds bound convergence work, never the IDs to solve.
+                stats.num_colors = super::rbd_state::SOLVED_COLORS;
 
                 drop(pass);
             }
@@ -737,7 +736,7 @@ impl RbdPipeline {
                 != RbdResizePolicy::Fixed
                 && (coloring_converged == 0 || state.max_colors < min_colors)
                 && !state.rb_contacts_inert;
-            // Every color costs a coloring iteration and a dispatch per iteration: once the
+            // Each extra round costs coloring work: once the
             // coloring converges, shrink the budget back to a few colors above those in use.
             let highest_color = stats.highest_color;
             let shrink_colors = state.capacities.solver_colors_resize_policy
@@ -806,14 +805,6 @@ impl RbdPipeline {
                 } else {
                     state.max_colors = (highest_color + 4).max(min_colors);
                 }
-
-                // The color-bucket buffer is strided by `max_colors + 3`:
-                // regrow it and update the stride in `BatchIndices`.
-                let storage: BufferUsages = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-                let stride = state.max_colors + 3;
-                let nb = state.num_batches;
-                state.color_buckets = Tensor::vector_uninit(backend, stride * nb, storage)?;
-                state.rebuild_batch_indices(backend);
             }
 
             let storage: BufferUsages = BufferUsages::STORAGE | BufferUsages::COPY_SRC;

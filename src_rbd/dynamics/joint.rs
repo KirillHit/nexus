@@ -16,8 +16,9 @@ use vortx::tensor::Tensor;
 
 use {
     crate::rapier::dynamics::{
-        GenericJoint as RapierGenericJoint, ImpulseJoint as RapierImpulseJoint, ImpulseJointSet,
-        JointLimits as RapierJointLimits, JointMotor as RapierJointMotor, RigidBodyHandle,
+        GenericJoint as RapierGenericJoint, ImpulseJoint as RapierImpulseJoint, ImpulseJointHandle,
+        ImpulseJointSet, JointLimits as RapierJointLimits, JointMotor as RapierJointMotor,
+        RigidBodyHandle,
     },
     crate::rapier::prelude::MotorModel,
     crate::shaders::dynamics::{GenericJoint, JointLimits, JointMotor},
@@ -77,8 +78,24 @@ fn convert_impulse_joint(
     }
 }
 
+#[derive(Shader)]
+struct ImpulseMotorShader {
+    scatter: crate::shaders::dynamics::GpuScatterImpulseTargets,
+}
+
+struct ImpulseScatter {
+    shader: ImpulseMotorShader,
+    keys: Vec<(usize, ImpulseJointHandle)>,
+    axis: u32,
+    slots: Tensor<u32>,
+    count: Tensor<u32>,
+    axis_tensor: Tensor<u32>,
+}
+
 /// A set of impulse joints simulated on the GPU.
 pub struct GpuImpulseJointSet {
+    motor_slots: HashMap<(usize, ImpulseJointHandle), (u32, u32)>,
+    scatter: Option<ImpulseScatter>,
     /// Per-batch buffer stride (capacity) of the `joints` / `builders` /
     /// `constraints` slabs.
     len: u32,
@@ -186,12 +203,14 @@ impl GpuImpulseJointSet {
         let mut per_env_structure: Vec<Vec<[u32; 6]>> = Vec::new();
         let mut per_env_colors: Vec<Vec<u32>> = Vec::new();
 
+        let mut motor_slots = HashMap::new();
         for (env_idx, (joints, body_ids)) in environments.iter().enumerate() {
             let _len = filtered_lens[env_idx];
 
             // Convert joints, dropping any with at least one multibody side.
             let mut unsorted_gpu_joints = vec![];
-            for (_, joint) in joints.iter() {
+            let mut handles = vec![];
+            for (handle, joint) in joints.iter() {
                 let a = body_ids.get(&joint.body1()).copied();
                 let b = body_ids.get(&joint.body2()).copied();
                 let skip_a = a.map(|id| is_mb_for(env_idx, id)).unwrap_or(false);
@@ -199,6 +218,7 @@ impl GpuImpulseJointSet {
                 if skip_a || skip_b {
                     continue;
                 }
+                handles.push(handle);
                 unsorted_gpu_joints.push(convert_impulse_joint(joint, body_ids));
             }
 
@@ -268,7 +288,14 @@ impl GpuImpulseJointSet {
             target.insert(0, 0);
             let mut sorted_gpu_joints = unsorted_gpu_joints.clone();
 
-            for (joint, color) in unsorted_gpu_joints.iter().zip(colors.iter()) {
+            for ((joint, color), handle) in
+                unsorted_gpu_joints.iter().zip(colors.iter()).zip(handles)
+            {
+                let slot = target[*color as usize] * num_batches + env_idx as u32;
+                motor_slots.insert(
+                    (env_idx, handle),
+                    (slot, joint.data.motor_axes & !joint.data.locked_axes),
+                );
                 sorted_gpu_joints[target[*color as usize] as usize] = *joint;
                 target[*color as usize] += 1;
             }
@@ -325,6 +352,8 @@ impl GpuImpulseJointSet {
         let all_color_groups = per_env_color_groups.first().cloned().unwrap_or_default();
 
         Self {
+            motor_slots,
+            scatter: None,
             len: max_joints,
             // All environments have the same joint count by the equal-topology
             // invariant, so the per-batch active count is any env's count.
@@ -354,6 +383,65 @@ impl GpuImpulseJointSet {
     #[cfg(feature = "dim3")]
     pub(crate) fn color_ends(&self) -> &[u32] {
         &self.color_groups_cpu
+    }
+
+    /// Update pre-enabled motors in (environment, Rapier handle) order.
+    /// Panics for missing, repeated or inactive motors and shape mismatches.
+    /// Targets are GPU-only and must be resubmitted after rebuilding the world.
+    pub fn scatter_motor_targets(
+        &mut self,
+        backend: &GpuBackend,
+        targets: &Tensor<f32>,
+        keys: &[(usize, ImpulseJointHandle)],
+        axis: crate::rapier::prelude::JointAxis,
+    ) -> Result<(), GpuBackendError> {
+        use khal::backend::{Backend, Encoder};
+        let axis = axis as u32;
+        assert_eq!(targets.len() as usize, keys.len());
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let count = u32::try_from(keys.len()).unwrap();
+        if self
+            .scatter
+            .as_ref()
+            .is_none_or(|c| c.keys != keys || c.axis != axis)
+        {
+            let mut seen = std::collections::HashSet::new();
+            let slots: Vec<_> = keys
+                .iter()
+                .map(|key| {
+                    let &(slot, mask) = self.motor_slots.get(key).expect("unknown impulse joint");
+                    assert_ne!(mask & (1 << axis), 0, "inactive motor");
+                    assert!(seen.insert(slot), "duplicate motor");
+                    slot
+                })
+                .collect();
+            let usage = BufferUsages::STORAGE | BufferUsages::UNIFORM;
+            self.scatter = Some(ImpulseScatter {
+                shader: ImpulseMotorShader::from_backend(backend)?,
+                keys: keys.to_vec(),
+                axis,
+                slots: Tensor::vector(backend, &slots, BufferUsages::STORAGE)?,
+                count: Tensor::scalar(backend, count, usage)?,
+                axis_tensor: Tensor::scalar(backend, axis, usage)?,
+            });
+        }
+        let c = self.scatter.as_ref().unwrap();
+        let mut enc = backend.begin_encoding();
+        {
+            let mut pass = enc.begin_pass("[RBD] impulse motor targets", None);
+            c.shader.scatter.call(
+                &mut pass,
+                [count, 1, 1],
+                targets,
+                &mut self.joints,
+                &c.slots,
+                &c.count,
+                &c.axis_tensor,
+            )?;
+        }
+        backend.submit(enc)
     }
 
     /// Is this set empty?

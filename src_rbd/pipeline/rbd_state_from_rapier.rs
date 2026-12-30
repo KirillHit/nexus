@@ -679,7 +679,7 @@ impl RbdState {
         let collider_local_poses =
             Tensor::vector(backend, &all_collider_local_poses, storage).unwrap();
         let collider_parent = Tensor::vector(backend, &all_collider_parent, storage).unwrap();
-        let collision_groups = Tensor::vector(backend, &all_collision_groups, storage).unwrap();
+        let collision_groups = Tensor::vector(backend, &all_collision_groups, storage | BufferUsages::COPY_DST).unwrap();
         let pair_filter = Tensor::vector(backend, &all_pair_filter, storage).unwrap();
         let collider_materials = Tensor::vector(backend, &all_collider_materials, storage).unwrap();
 
@@ -751,7 +751,7 @@ impl RbdState {
         let colored = Tensor::vector_uninit(backend, contacts_capacity, storage).unwrap();
         let constraints_rands = Tensor::vector_uninit(backend, contacts_capacity, storage).unwrap();
         let max_colors = capacities.minimum_solver_colors(num_colliders as u32, None);
-        let color_buckets_stride = max_colors + 3;
+        let color_buckets_stride = super::rbd_state::COLOR_STRIDE;
         let color_buckets =
             Tensor::vector_uninit(backend, color_buckets_stride * num_batches, storage).unwrap();
         // Clamped per-frame list totals (see `gpu_contact_plan`).
@@ -836,8 +836,8 @@ impl RbdState {
             gravity: RbdState::gravity_tensor(backend, [0.0, -9.81, 0.0]),
             body_group,
             body_is_multibody,
-            local_mprops: Tensor::vector(backend, &all_local_mprops, storage).unwrap(),
-            mprops: Tensor::vector(backend, &all_mprops, storage).unwrap(),
+            local_mprops: Tensor::vector(backend, &all_local_mprops, storage | BufferUsages::COPY_DST).unwrap(),
+            mprops: Tensor::vector(backend, &all_mprops, storage | BufferUsages::COPY_DST).unwrap(),
             body_poses: Tensor::vector(
                 backend,
                 &all_poses,

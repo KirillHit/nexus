@@ -404,7 +404,7 @@ pub struct RbdState {
     pub(super) colored: Tensor<u32>,
     pub(super) constraints_rands: Tensor<u32>,
     /// The single `(color, batch)` bucket buffer, color-major, of length
-    /// `(max_colors + 3) * num_batches`: counts, then scanned exclusive
+    /// `COLOR_STRIDE * num_batches`: counts, then scanned exclusive
     /// starts, then post-scatter exclusive ends (what the solve kernels read).
     pub(super) color_buckets: Tensor<u32>,
     /// The constraint links bucket-sorted by `(color, batch)`.
@@ -533,7 +533,7 @@ impl RbdState {
             collision_pairs_capacity: self.collision_pairs_capacity_cpu,
             contacts_capacity: self.contacts_capacity_cpu,
             impulse_joints_len: self.joints.num_active_joints(),
-            solver_color_buckets_stride: self.max_colors + 3,
+            solver_color_buckets_stride: COLOR_STRIDE,
             deterministic: self.determinism.enabled as u32,
             contact_sort_collider_shift: crate::dynamics::contact_sort_collider_shift(
                 self.num_active_colliders * self.num_batches,
@@ -552,9 +552,8 @@ impl RbdState {
         &self.batch_indices
     }
 
-    /// Sets the maximum number of constraint colors used by the per-step
-    /// graph coloring + Gauss-Seidel solver loop. Lower values cap solver
-    /// time at the cost of dropping over-budget constraints.
+    /// Sets the per-step graph coloring round budget. Too few rounds can
+    /// leave constraints uncolored. All assigned color IDs remain solvable.
     pub fn set_max_colors(&mut self, max_colors: u32) {
         self.max_colors = max_colors.max(1);
     }
@@ -570,7 +569,7 @@ impl RbdState {
         }
     }
 
-    /// Returns the configured max color count.
+    /// Returns the configured coloring round budget.
     pub fn max_colors(&self) -> u32 {
         self.max_colors
     }
@@ -870,6 +869,11 @@ impl RbdState {
     /// The set of joints part of the simulation.
     pub fn joints(&self) -> &GpuImpulseJointSet {
         &self.joints
+    }
+
+    /// Access impulse motors for runtime control.
+    pub fn joints_mut(&mut self) -> &mut GpuImpulseJointSet {
+        &mut self.joints
     }
 
     /// Mutable access to the multibody set, useful for runtime mutations like
@@ -1236,6 +1240,46 @@ pub struct RbdSnapshot {
 }
 
 #[cfg(feature = "dim3")]
+impl RbdState {
+    /// Reset a contiguous set of impulse bodies between steps. Requires one
+    /// batch and one collider per body in matching slot order (caller checked).
+    /// Disable the whole joint tree for at least one step before reusing it
+    /// so the previous contact manifold is retired. Reset motor targets separately.
+    pub fn reset_impulse_slots(
+        &mut self,
+        backend: &GpuBackend,
+        first: u32,
+        poses: &[Pose],
+        masses: &[crate::rapier::prelude::MassProperties],
+        groups: &[crate::rapier::geometry::InteractionGroups],
+        active: bool,
+    ) -> Result<(), khal::backend::GpuBackendError> {
+        use crate::rapier::geometry::InteractionGroups;
+        assert_eq!(self.num_batches, 1);
+        let n = poses.len();
+        assert!(n > 0 && n == masses.len() && n == groups.len());
+        let offset = first as u64;
+        assert!(offset + n as u64 <= self.body_poses.len());
+        assert!(offset + n as u64 <= self.collision_groups.len());
+        let mut local: Vec<_> = masses.iter().map(local_mprops_from_rapier).collect();
+        if !active {
+            for m in &mut local {
+                m.inv_mass = Vector::ZERO;
+                m.inv_principal_inertia = Vector::ZERO;
+            }
+        }
+        let world: Vec<_> = poses.iter().zip(&local)
+            .map(|(p, m)| world_mprops_from_local(p, m)).collect();
+        let disabled = vec![InteractionGroups::none(); n];
+        backend.write_buffer(self.collision_groups.buffer_mut(), offset, if active { groups } else { &disabled })?;
+        backend.write_buffer(self.local_mprops.buffer_mut(), offset, &local)?;
+        backend.write_buffer(self.mprops.buffer_mut(), offset, &world)?;
+        backend.write_buffer(self.body_poses.buffer_mut(), offset, poses)?;
+        backend.write_buffer(self.vels.buffer_mut(), offset, &vec![GpuVelocity::default(); n])
+    }
+}
+
+#[cfg(feature = "dim3")]
 impl RbdSnapshot {
     /// Debug/test accessor: body `body_id`'s snapshotted (dense per-env) pose.
     pub fn debug_body_pose(&self, body_id: usize) -> Pose {
@@ -1550,3 +1594,8 @@ impl RbdState {
         }
     }
 }
+
+// The two-word coloring mask and warmstart can produce high IDs even
+// when very few coloring rounds are needed. Reserve 0 and the unsolved bucket.
+pub(super) const SOLVED_COLORS: u32 = 64;
+pub(super) const COLOR_STRIDE: u32 = SOLVED_COLORS + 2;

@@ -204,7 +204,7 @@ impl RbdState {
             Tensor::vector(backend, vec![0u32; contacts_capacity as usize], storage).unwrap();
         let colored = Tensor::vector_uninit(backend, contacts_capacity, storage).unwrap();
         let constraints_rands = Tensor::vector_uninit(backend, contacts_capacity, storage).unwrap();
-        let color_buckets_stride = capacities.solver_colors + 3;
+        let color_buckets_stride = super::rbd_state::COLOR_STRIDE;
         let color_buckets =
             Tensor::vector_uninit(backend, color_buckets_stride * num_batches, storage).unwrap();
         // Written as a storage buffer by `gpu_contact_plan`, read as a uniform

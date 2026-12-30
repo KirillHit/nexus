@@ -10,6 +10,8 @@
 // Data structures and algorithms
 mod body;
 mod constraint;
+mod impulse_motor;
+pub use impulse_motor::*;
 mod joint;
 mod joint_constraint;
 mod joint_constraint_builder;
