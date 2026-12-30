@@ -2,15 +2,16 @@
 use crate::mpm::pipeline::{MpmCapacities, MpmState};
 #[cfg(feature = "mpm")]
 use crate::mpm::solver::{BoundaryCondition, Particle, SimulationParams};
-use crate::rapier::data::{Arena, Coarena, Index};
+#[cfg(feature = "mpm")]
+use crate::rapier::data::Arena;
+use crate::rapier::data::{Coarena, Index};
 use crate::rapier::prelude::{
     Collider, ColliderHandle, GenericJoint, ImpulseJointHandle, MultibodyJointHandle, PhysicsWorld,
     RigidBody, RigidBodyHandle,
 };
-use crate::rbd::dynamics::{
-    RbdSimParams,
-    body::{BodyCoupling, RapierBodyCouplingEntry},
-};
+use crate::rbd::dynamics::RbdSimParams;
+#[cfg(feature = "mpm")]
+use crate::rbd::dynamics::body::{BodyCoupling, RapierBodyCouplingEntry};
 use crate::rbd::pipeline::{RbdCapacities, RbdResizePolicy, RbdState, RunStats};
 use khal::backend::{Backend, GpuBackend, GpuBackendError};
 
@@ -186,6 +187,7 @@ pub struct NexusState {
     /// Owning chunk for each GPU particle slot, kept in sync under the
     /// swap-removal performed by [`Self::remove_chunk`] /
     /// [`Self::remove_particles_from_chunk`].
+    #[cfg(feature = "mpm")]
     slot2chunk: Vec<Index>,
     /// MPM simulation params / grid cell width requested before the MPM
     /// sub-state is lazily created.
@@ -280,6 +282,7 @@ impl NexusState {
             rbd2gpu: vec![Coarena::new()],
             #[cfg(feature = "mpm")]
             mpm_chunks: Arena::new(),
+            #[cfg(feature = "mpm")]
             slot2chunk: Vec::new(),
             #[cfg(feature = "mpm")]
             mpm_params: None,
@@ -316,6 +319,7 @@ impl NexusState {
         if let Some(rbd) = self.rbd.as_mut() {
             rbd.set_deterministic(backend, enabled);
         }
+        #[cfg(feature = "mpm")]
         if let Some(mpm) = self.mpm.as_mut() {
             mpm.deterministic = enabled;
         }
@@ -1493,6 +1497,7 @@ impl NexusState {
     }
 
     pub async fn finalize(&mut self, backend: &GpuBackend) -> Result<(), GpuBackendError> {
+        #[cfg(feature = "mpm")]
         let rbd_was_dirty = self.rbd_dirty;
         if self.rbd_dirty {
             // Finalize each body's mass properties so additional (`<inertial>`)

@@ -56,3 +56,8 @@ mod test_multibody_factor;
 
 #[cfg(all(test, any(feature = "metal", feature = "webgpu")))]
 mod test_fixed_pairs;
+
+#[cfg(all(feature = "webgpu", feature = "dim3"))]
+mod ray;
+#[cfg(all(feature = "webgpu", feature = "dim3"))]
+pub use ray::{ImpulseQuery, RayHitData, WebGpuQueries};
