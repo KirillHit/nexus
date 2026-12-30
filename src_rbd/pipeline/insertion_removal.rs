@@ -253,7 +253,7 @@ impl RbdState {
         let batch_indices = Tensor::scalar(
             backend,
             bi,
-            BufferUsages::STORAGE | BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::STORAGE | BufferUsages::UNIFORM | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         )
         .unwrap();
 

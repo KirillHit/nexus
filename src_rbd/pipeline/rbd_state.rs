@@ -856,7 +856,7 @@ impl RbdState {
         Tensor::scalar(
             backend,
             glamx::Vec4::new(gravity[0], gravity[1], gravity[2], 0.0),
-            BufferUsages::STORAGE | BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::STORAGE | BufferUsages::UNIFORM | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         )
         .unwrap()
     }

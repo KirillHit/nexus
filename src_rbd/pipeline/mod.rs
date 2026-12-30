@@ -60,4 +60,8 @@ mod test_fixed_pairs;
 #[cfg(all(feature = "webgpu", feature = "dim3"))]
 mod ray;
 #[cfg(all(feature = "webgpu", feature = "dim3"))]
-pub use ray::{ImpulseQuery, RayHitData, WebGpuQueries};
+pub use ray::{ImpulseQuery, RadiusQuery, RayHitData, WebGpuQueries};
+#[cfg(all(feature = "webgpu", feature = "dim3"))]
+mod pool;
+#[cfg(all(feature = "webgpu", feature = "dim3"))]
+pub use pool::ImpulsePool;

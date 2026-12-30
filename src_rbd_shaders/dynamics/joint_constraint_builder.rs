@@ -349,6 +349,9 @@ impl JointConstraint {
         solver_vels: &mut ISliceMut<Velocity>,
         use_bias: bool,
     ) {
+        if self.len == 0 {
+            return;
+        }
         let mut solver_vel1 = solver_vels[self.solver_vel_a as usize];
         let mut solver_vel2 = solver_vels[self.solver_vel_b as usize];
 
@@ -721,6 +724,12 @@ impl JointConstraintBuilder {
         // NOTE: right now, the "update", is basically reconstructing all the
         //       constraints entirely. Could we make this more incremental?
         let joint = &self.joint;
+        // A disabled joint has no rows. Avoid loading either body's pose or
+        // evaluating Jacobians on every substep, including after slot reuse.
+        if (joint.locked_axes | joint.limit_axes | joint.motor_axes) == 0 {
+            constraint.len = 0;
+            return;
+        }
         let body1 = self.body1;
         let body2 = self.body2;
         let pose1 = poses[body1 as usize];

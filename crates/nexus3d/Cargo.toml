@@ -43,6 +43,7 @@ nexus_rbd3d = { workspace = true, optional = true, features = ["default"] }
 nexus_mpm3d = { workspace = true, optional = true }
 
 [dev-dependencies]
+bytemuck = { workspace = true }
 rapier3d = { workspace = true, features = ["default"] }
 pollster = { workspace = true }
 
