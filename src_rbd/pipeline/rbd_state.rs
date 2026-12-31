@@ -321,8 +321,8 @@ pub struct RbdState {
     /// Per-collider broad-phase pair-filter key:
     /// - `[0]`: environment-local body slot, or the shared `FIXED_BODY_KEY`
     ///   for fixed bodies and parentless colliders. Equal keys never collide.
-    /// - `[1]`: multibody self-contact exclusion group. Equal nonzero groups
-    ///   never collide.
+    /// - `[1]`: multibody self-contact exclusion group, or PARENT_TAG | parent
+    ///   body slot for directed impulse trees. Siblings remain collidable.
     pub(super) pair_filter: Tensor<[u32; 2]>,
     /// CPU mirror of fixed collider ownership, in batch-interleaved order.
     /// Used to rebuild pair-filter keys after incremental swap-removal without

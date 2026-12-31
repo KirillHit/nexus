@@ -27,3 +27,15 @@ pub use narrow_phase::*;
 pub struct CollisionPair {
     pub colliders: UVec2,
 }
+
+// The second filter word is either zero, a multibody exclusion group, or
+// a tagged environment-local parent slot. Siblings must still collide.
+pub const PARENT_TAG: u32 = 1 << 31;
+
+#[inline(always)]
+pub fn excluded_pair(a: [u32; 2], b: [u32; 2]) -> bool {
+    a[0] == b[0]
+        || (a[1] != 0 && a[1] < PARENT_TAG && a[1] == b[1])
+        || (a[1] >= PARENT_TAG && a[1] - PARENT_TAG == b[0])
+        || (b[1] >= PARENT_TAG && b[1] - PARENT_TAG == a[0])
+}

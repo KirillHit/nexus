@@ -756,7 +756,7 @@ pub fn gpu_lbvh_find_collision_pairs(
 
             // Apply computed filters (same-body and self-contact).
             let filter_j = pair_filter[j as usize];
-            if filter_i[0] == filter_j[0] || (filter_i[1] != 0 && filter_i[1] == filter_j[1]) {
+            if super::excluded_pair(filter_i, filter_j) {
                 continue;
             }
 

@@ -262,6 +262,7 @@ impl RbdState {
                 map
             };
 
+            let filter_start = all_pair_filter.len();
             for (_, co) in colliders.iter() {
                 // Resolve (allocating if needed) the parent body's env-local slot.
                 //
@@ -343,6 +344,30 @@ impl RbdState {
                 let fixed = co.parent().is_none_or(|h| bodies[h].is_fixed());
                 let body_key = if fixed { FIXED_BODY_KEY } else { body_local };
                 all_pair_filter.push([body_key, mb_key]);
+            }
+
+            // Directed impulse-joint trees: body1 is the parent, body2 the child.
+            // Resolve after assigning slots so collider insertion order is irrelevant.
+            // A single word stores one excluded parent per child. Keep multibody
+            // filters intact; fixed slots share a sentinel and cannot identify a parent.
+            let mut parents = vec![0u32; env_body_idx as usize];
+            for (_, joint) in impulse_joints.iter() {
+                if joint.data.contacts_enabled() || !joint.data.is_enabled() {
+                    continue;
+                }
+                let (Some(&a), Some(&b)) =
+                    (body_ids.get(&joint.body1()), body_ids.get(&joint.body2()))
+                else {
+                    continue;
+                };
+                if !bodies[joint.body1()].is_fixed() && !bodies[joint.body2()].is_fixed() {
+                    parents[b as usize] = crate::shaders::broad_phase::PARENT_TAG | a;
+                }
+            }
+            for key in &mut all_pair_filter[filter_start..] {
+                if key[0] != FIXED_BODY_KEY && key[1] == 0 {
+                    key[1] = parents[key[0] as usize];
+                }
             }
 
             // Give every multibody link a body slot too, even collider-less ones
@@ -947,4 +972,22 @@ impl RbdState {
             ),
         }
     }
+}
+
+#[test]
+fn impulse_tree_pair_filter() {
+    use crate::shaders::broad_phase::{PARENT_TAG, excluded_pair};
+    let root = [0, 0];
+    let child = [1, PARENT_TAG];
+    let sibling = [2, PARENT_TAG];
+    let grandchild = [3, PARENT_TAG | 1];
+    let other_actor = [4, 0];
+    assert!(excluded_pair(root, child));
+    assert!(excluded_pair(child, root));
+    assert!(excluded_pair(child, grandchild));
+    assert!(!excluded_pair(root, grandchild));
+    assert!(!excluded_pair(child, sibling));
+    assert!(!excluded_pair(child, other_actor));
+    assert!(!excluded_pair(child, [FIXED_BODY_KEY, 0]));
+    assert!(excluded_pair([1, 7], [2, 7]));
 }

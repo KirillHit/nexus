@@ -87,7 +87,7 @@ pub fn gpu_bf_find_pairs(
     // Built-in filters (same-body and adjacent-multibody-links).
     let filter_i = pair_filter[i as usize];
     let filter_j = pair_filter[j as usize];
-    if filter_i[0] == filter_j[0] || (filter_i[1] != 0 && filter_i[1] == filter_j[1]) {
+    if super::excluded_pair(filter_i, filter_j) {
         return;
     }
 
@@ -152,7 +152,7 @@ pub fn gpu_bf_find_pairs_serial(
     for j in i + 1..n {
         let fj = filters[j as usize];
         let allowed =
-            gi.test(groups[j as usize]) && fi[0] != fj[0] && (fi[1] == 0 || fi[1] != fj[1]);
+            gi.test(groups[j as usize]) && !super::excluded_pair(fi, fj);
         if allowed && ai.intersects(&aabbs.read(start + j as usize)) {
             let index = atomic_add_u32(collision_pairs_len.at_mut(0), 1);
             if index < batch_ids.collision_pairs_capacity {
